@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { getAllNodes, getNode, createNode, updateNode, deleteNode } from '../services/metadata.service';
+import { getAllNodes, getNode, createNode, updateNode, deleteNode, NodeExistsError } from '../services/metadata.service';
 import { 
   getContainerStatus, 
   startContainer, 
@@ -10,7 +10,8 @@ import { nodeService } from '../services/node.service';
 import { 
   readKeystore, 
   writeKeystoreFromJSON, 
-  keystoreExists,
+  parseKeystoreAddress,
+  KeystoreConflictError,
   ensureNodeDataDir,
   getKeystoreAddress
 } from '../services/keystore.service';
@@ -19,6 +20,9 @@ import { executeStakeRewardDistribution } from '../services/transaction.service'
 import { getKeystoreRelativePath } from '../config';
 
 const router = Router();
+
+const isConflict = (error: unknown): boolean =>
+  error instanceof NodeExistsError || error instanceof KeystoreConflictError;
 
 // GET /nodes - List all nodes
 router.get('/', async (req: Request, res: Response) => {
@@ -150,15 +154,12 @@ router.post('/new', async (req: Request, res: Response) => {
       return;
     }
 
-    // Ensure node data directory exists
-    await ensureNodeDataDir(body.name);
-
-    // Create node metadata
-    const keystorePath = getKeystoreRelativePath();
-    const node = await createNode(body.name, keystorePath);
+    // Reserve the name and port first, so an existing node's files are never touched
+    const node = await createNode(body.name, getKeystoreRelativePath());
 
     // Start the container (it will generate its own keystore on first run)
     try {
+      await ensureNodeDataDir(body.name);
       const containerId = await startContainer(body.name, node.port);
       const containerName = getContainerName(body.name);
       await updateNode(body.name, { containerId, containerName, status: 'running' });
@@ -176,7 +177,7 @@ router.post('/new', async (req: Request, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(isConflict(error) ? 409 : 500).json({ error: error.message });
   }
 });
 
@@ -201,18 +202,20 @@ router.post('/new-with-keystore', async (req: Request, res: Response) => {
       return;
     }
 
-    // Ensure node data directory exists
-    await ensureNodeDataDir(body.name);
-
-    // Write keystore file
-    await writeKeystoreFromJSON(body.name, body.keystore);
-
-    // Create node metadata
-    const keystorePath = getKeystoreRelativePath();
-    const node = await createNode(body.name, keystorePath);
-
-    // Start the container
     try {
+      parseKeystoreAddress(body.keystore);
+    } catch (error: any) {
+      res.status(400).json({ error: error.message });
+      return;
+    }
+
+    // Reserve the name and port first, so an existing node's files are never touched
+    const node = await createNode(body.name, getKeystoreRelativePath());
+
+    // Write the keystore and start the container
+    try {
+      await ensureNodeDataDir(body.name);
+      await writeKeystoreFromJSON(body.name, body.keystore);
       const containerId = await startContainer(body.name, node.port);
       const containerName = getContainerName(body.name);
       await updateNode(body.name, { containerId, containerName, status: 'running' });
@@ -230,7 +233,7 @@ router.post('/new-with-keystore', async (req: Request, res: Response) => {
       },
     });
   } catch (error: any) {
-    res.status(500).json({ error: error.message });
+    res.status(isConflict(error) ? 409 : 500).json({ error: error.message });
   }
 });
 
@@ -322,8 +325,8 @@ router.post('/:id/stake-reward-distribution', async (req: Request, res: Response
       return;
     }
 
-    if (typeof body.splitFee !== 'number' || body.splitFee < 0 || body.splitFee > 1000) {
-      res.status(400).json({ error: 'splitFee must be a number between 0 and 1000' });
+    if (!Number.isInteger(body.splitFee) || body.splitFee < 0 || body.splitFee > 1000) {
+      res.status(400).json({ error: 'splitFee must be an integer between 0 and 1000' });
       return;
     }
 
