@@ -1,10 +1,13 @@
 import Docker from 'dockerode';
 import { ContainerInfo } from '../types';
-import { config, getNodeDataDir } from '../config';
+import { config, getNodeDataDir, getHostPorts } from '../config';
 
 const docker = new Docker();
 
 const CONTAINER_NAME_PREFIX = 'edge-';
+
+// Bring nodes back after a reboot or crash, but not after a deliberate stop
+const RESTART_POLICY = { Name: 'unless-stopped' };
 
 export function getContainerName(nodeName: string): string {
   return `${CONTAINER_NAME_PREFIX}${nodeName}`;
@@ -41,7 +44,8 @@ export async function getContainer(nodeName: string): Promise<Docker.Container |
     const containerName = getContainerName(nodeName);
     const containers = await docker.listContainers({ all: true });
     const containerInfo = containers.find((c: Docker.ContainerInfo) => 
-      c.Names?.some((name: string) => name.includes(`/${containerName}`))
+      // Exact match: a prefix match would also hit edge-node-10 when looking for edge-node-1
+      c.Names?.some((name: string) => name === `/${containerName}`)
     );
 
     if (!containerInfo) {
@@ -104,6 +108,13 @@ export async function startContainer(nodeName: string, port: number): Promise<st
       throw new Error(`Container ${nodeName} is already running`);
     }
     
+    // Containers created by older versions have no restart policy
+    try {
+      await container.update({ RestartPolicy: RESTART_POLICY });
+    } catch (error: any) {
+      console.warn(`Could not set restart policy for ${nodeName}: ${error.message}`);
+    }
+
     // Start existing container
     await container.start();
     return status.id || '';
@@ -120,12 +131,7 @@ export async function startContainer(nodeName: string, port: number): Promise<st
   const nodeDataDir = getNodeDataDir(nodeName);
 
   try {
-    // Calculate ports for 15888, 17888, 17935
-    // Port 17888 is the main port (passed as parameter)
-    // Port 15888 is 2000 less than 17888
-    // Port 17935 is 47 more than 17888
-    const port15888 = port - 2000;
-    const port17935 = port + 47;
+    const [port15888, port17888, port17935] = getHostPorts(port);
 
     // Determine config path and volume mount based on network
     const configPath = `/edgelauncher/data/${config.network}`;
@@ -145,12 +151,13 @@ export async function startContainer(nodeName: string, port: number): Promise<st
       HostConfig: {
         PortBindings: {
           '15888/tcp': [{ HostPort: port15888.toString() }],
-          '17888/tcp': [{ HostPort: port.toString() }],
+          '17888/tcp': [{ HostPort: port17888.toString() }],
           '17935/tcp': [{ HostPort: port17935.toString() }],
         },
         Binds: [
           `${nodeDataDir}:${configPath}`,
         ],
+        RestartPolicy: RESTART_POLICY,
       },
       Labels: {
         'managed-by': 'theta-node-manager',
@@ -158,7 +165,14 @@ export async function startContainer(nodeName: string, port: number): Promise<st
       },
     });
 
-    await container.start();
+    try {
+      await container.start();
+    } catch (error) {
+      // Don't leave a half-created container behind: the next attempt would
+      // reuse it with its old port bindings
+      await container.remove({ force: true }).catch(() => undefined);
+      throw error;
+    }
     
     const info = await container.inspect();
     return info.Id;

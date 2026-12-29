@@ -8,26 +8,25 @@ export function getKeystorePath(nodeName: string): string {
   return path.join(nodeDataDir, keystoreRelativePath);
 }
 
+// Keystore files are named after the wallet address, without the 0x prefix.
+// The case differs between tools, so match both.
+const KEYSTORE_FILE_PATTERN = /^[a-fA-F0-9]{40}$/;
+
+export class KeystoreConflictError extends Error {}
+
+async function listKeystoreFiles(nodeName: string): Promise<string[]> {
+  const files = await fs.readdir(getKeystorePath(nodeName));
+  return files.filter(file => KEYSTORE_FILE_PATTERN.test(file)).sort();
+}
+
 export async function readKeystore(nodeName: string): Promise<Buffer> {
   const keystoreDir = getKeystorePath(nodeName);
   
   try {
-    // The keystore file is inside the encrypted directory, named with the wallet address
-    // List files in the directory and filter for keystore files (40-char hex strings, no extension)
-    const files = await fs.readdir(keystoreDir);
-    
-    // Filter out hidden files and directories, look for 40-character hex strings (wallet addresses)
-    const keystoreFiles = files.filter(file => {
-      // Wallet address is 40 hex characters (lowercase, no 0x prefix)
-      return /^[a-f0-9]{40}$/.test(file) && !file.startsWith('.');
-    });
+    const keystoreFiles = await listKeystoreFiles(nodeName);
     
     if (keystoreFiles.length === 0) {
-      throw new Error(
-        `Keystore not found for node ${nodeName}. ` +
-        `Expected keystore file in: ${keystoreDir}. ` +
-        `Found files: ${files.length > 0 ? files.join(', ') : 'none'}`
-      );
+      throw new Error(`Keystore not found for node ${nodeName}. Expected keystore file in: ${keystoreDir}`);
     }
     
     if (keystoreFiles.length > 1) {
@@ -37,11 +36,7 @@ export async function readKeystore(nodeName: string): Promise<Buffer> {
       );
     }
     
-    // The keystore file is the wallet address (lowercase, no 0x prefix)
-    const keystoreFile = keystoreFiles[0];
-    const keystoreFilePath = path.join(keystoreDir, keystoreFile);
-    
-    return await fs.readFile(keystoreFilePath);
+    return await fs.readFile(path.join(keystoreDir, keystoreFiles[0]));
   } catch (error: any) {
     if (error.code === 'ENOENT') {
       throw new Error(
@@ -52,71 +47,35 @@ export async function readKeystore(nodeName: string): Promise<Buffer> {
   }
 }
 
-export async function writeKeystore(nodeName: string, keystoreData: Buffer | string): Promise<void> {
+/**
+ * Wallet address of a keystore, lowercase and without 0x. It becomes a file
+ * name, so anything that is not a plain address is rejected.
+ */
+export function parseKeystoreAddress(keystore: any): string {
+  const address = typeof keystore?.address === 'string'
+    ? keystore.address.toLowerCase().replace(/^0x/, '')
+    : '';
+  if (!KEYSTORE_FILE_PATTERN.test(address)) {
+    throw new Error('Keystore JSON does not contain a valid address field');
+  }
+  return address;
+}
+
+export async function writeKeystoreFromJSON(nodeName: string, keystore: object): Promise<void> {
+  const address = parseKeystoreAddress(keystore);
   const keystoreDir = getKeystorePath(nodeName);
-  const nodeDataDir = getNodeDataDir(nodeName);
-  
-  // Ensure directory exists
   await fs.mkdir(keystoreDir, { recursive: true });
 
-  // Extract wallet address from keystore JSON to determine filename
-  let walletAddress: string;
-  if (typeof keystoreData === 'string') {
-    try {
-      const keystoreJson = JSON.parse(keystoreData);
-      walletAddress = keystoreJson.address?.toLowerCase().replace('0x', '') || '';
-      if (!walletAddress) {
-        throw new Error('Keystore JSON does not contain an address field');
-      }
-    } catch (error: any) {
-      throw new Error(`Failed to parse keystore JSON to extract address: ${error.message}`);
-    }
-  } else {
-    // If it's a buffer, try to parse it as JSON
-    try {
-      const keystoreJson = JSON.parse(keystoreData.toString('utf-8'));
-      walletAddress = keystoreJson.address?.toLowerCase().replace('0x', '') || '';
-      if (!walletAddress) {
-        throw new Error('Keystore JSON does not contain an address field');
-      }
-    } catch (error: any) {
-      throw new Error(`Failed to parse keystore to extract address: ${error.message}`);
-    }
+  // A second key in the folder would make it unclear which wallet the node uses
+  const existing = await listKeystoreFiles(nodeName);
+  if (existing.some(file => file.toLowerCase() !== address)) {
+    throw new KeystoreConflictError(
+      `The data folder of node ${nodeName} already holds a keystore for another wallet`
+    );
   }
 
-  // Write keystore file with wallet address as filename
-  const keystoreFilePath = path.join(keystoreDir, walletAddress);
-  if (Buffer.isBuffer(keystoreData)) {
-    await fs.writeFile(keystoreFilePath, keystoreData);
-  } else {
-    await fs.writeFile(keystoreFilePath, keystoreData, 'utf-8');
-  }
-}
-
-export async function writeKeystoreFromJSON(nodeName: string, keystoreData: object): Promise<void> {
-  try {
-    // Convert object to JSON string, then write it
-    // writeKeystore will extract the wallet address from the JSON and use it as the filename
-    // (wallet address in lowercase, without 0x prefix)
-    const jsonString = JSON.stringify(keystoreData, null, 2);
-    await writeKeystore(nodeName, jsonString);
-  } catch (error: any) {
-    throw new Error(`Failed to write JSON keystore: ${error.message}`);
-  }
-}
-
-export async function keystoreExists(nodeName: string): Promise<boolean> {
-  const keystoreDir = getKeystorePath(nodeName);
-  try {
-    const files = await fs.readdir(keystoreDir);
-    // Check for actual keystore files (40-char hex strings)
-    const keystoreFiles = files.filter(file => {
-      return /^[a-f0-9]{40}$/.test(file) && !file.startsWith('.');
-    });
-    return keystoreFiles.length > 0;
-  } catch {
-    return false;
-  }
+  const fileName = existing[0] ?? address;
+  await fs.writeFile(path.join(keystoreDir, fileName), JSON.stringify(keystore, null, 2), 'utf-8');
 }
 
 /**
@@ -127,21 +86,18 @@ export async function getKeystoreAddress(nodeName: string): Promise<string> {
   const keystoreDir = getKeystorePath(nodeName);
   
   try {
-    const files = await fs.readdir(keystoreDir);
-    const keystoreFiles = files.filter(file => {
-      return /^[a-f0-9]{40}$/.test(file) && !file.startsWith('.');
-    });
+    const keystoreFiles = await listKeystoreFiles(nodeName);
     
     if (keystoreFiles.length === 0) {
       throw new Error(`Keystore not found for node ${nodeName}`);
     }
     
-    // The filename is the address (lowercase, no 0x prefix)
-    const address = keystoreFiles[0];
+    // The filename is the address (no 0x prefix)
+    const address = keystoreFiles[0].toLowerCase();
     
     // Verify by reading the keystore and checking the address field
     try {
-      const keystoreFilePath = path.join(keystoreDir, address);
+      const keystoreFilePath = path.join(keystoreDir, keystoreFiles[0]);
       const keystoreData = await fs.readFile(keystoreFilePath, 'utf-8');
       const keystoreJson = JSON.parse(keystoreData);
       

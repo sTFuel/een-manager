@@ -103,6 +103,14 @@ export function getNodeDataDir(nodeName: string): string {
   return path.join(config.dataDir, nodeName);
 }
 
+/**
+ * Host ports a node occupies for its main port, in the order of the container
+ * ports 15888, 17888 and 17935.
+ */
+export function getHostPorts(port: number): [number, number, number] {
+  return [port - 2000, port, port + 47];
+}
+
 export function getMetadataPath(): string {
   return path.join(config.dataDir, 'nodes.json');
 }

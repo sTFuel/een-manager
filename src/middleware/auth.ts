@@ -1,5 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
+import { createHash, timingSafeEqual } from 'crypto';
 import { config } from '../config';
+
+const hash = (value: string) => createHash('sha256').update(value).digest();
 
 export function apiKeyAuth(req: Request, res: Response, next: NextFunction): void {
   const apiKey = req.headers['x-api-key'];
@@ -9,7 +12,7 @@ export function apiKeyAuth(req: Request, res: Response, next: NextFunction): voi
     return;
   }
 
-  if (apiKey !== config.apiKey) {
+  if (typeof apiKey !== 'string' || !timingSafeEqual(hash(apiKey), hash(config.apiKey))) {
     res.status(401).json({ error: 'Invalid API key' });
     return;
   }

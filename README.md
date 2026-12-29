@@ -56,6 +56,8 @@ Create a `.env` file with the following variables:
 - `DOCKER_IMAGE` (optional): Docker image (overrides network-based defaults)
   - Mainnet default: `thetalabsorg/edgelauncher_mainnet:v1.0.0`
   - Testnet default: `pizajolo/edgecore-testnet:latest`
+- `THETA_RPC_URL` (optional): Theta RPC used to set reward splits. It must support the native `theta.*` methods, so the `eth-rpc-api` endpoints do not work (default: the Theta bridge RPC of the network)
+- `THETA_CHAIN_ID` (optional): Chain ID (default: 361 on mainnet, 365 on testnet)
 - Keystore path in metadata reflects the active network:
   - Mainnet: `edgecore/key/encrypted`
   - Testnet: `key/encrypted`
@@ -300,7 +302,36 @@ Nodes are stored in the data directory with the following structure:
 
 ## Port Management
 
-Ports are auto-assigned starting from `BASE_PORT` (default: 17888). Each new node gets the next available port. Port assignments are stored in the metadata file.
+Ports are auto-assigned starting from `BASE_PORT` (default: 17888). A node with main port `P` also uses host ports `P - 2000` and `P + 47`, and each new node gets the next `P` where all three are free. Port assignments are stored in the metadata file.
+
+## Moving to a New Server
+
+Everything that identifies the nodes is in `DATA_DIR` (keystores, chain data and `nodes.json`) and `.env`. Containers are recreated from it, so they don't need to be copied.
+
+**Never run a node on both servers at once.** Both copies would use the same key.
+
+1. On the new server, install Docker and this service, and pull the same image:
+   ```bash
+   docker pull thetalabsorg/edgelauncher_mainnet:v1.0.0
+   ```
+2. Copy `.env` from the old server. `PASSWORD` must stay the same, or the keystores can't be opened. Keep `API_KEY` too, because the sTFuel backend uses one key for all servers.
+3. On the old server, stop all nodes, then stop this service:
+   ```bash
+   docker stop $(docker ps -q --filter label=managed-by=theta-node-manager)
+   ```
+4. Copy the data directory, keeping owners and permissions:
+   ```bash
+   sudo rsync -aH --numeric-ids /mnt/edgenodes/ new-server:/mnt/edgenodes/
+   ```
+   `DATA_DIR` may differ on the new server. The paths in `nodes.json` are relative.
+5. Start this service on the new server, check that `GET /nodes` lists every node, and start them:
+   ```bash
+   for node in $(curl -s -H "x-api-key: $API_KEY" localhost:3000/nodes | jq -r '.nodes[].name'); do
+     curl -s -X POST -H "x-api-key: $API_KEY" "localhost:3000/nodes/$node/start"
+   done
+   ```
+6. In the sTFuel admin page, change the server's address to the new one.
+7. Keep the old data until every node runs on the new server, but don't start it again. The old containers stay stopped after a reboot, because `docker stop` overrides their restart policy.
 
 ## Error Handling
 
@@ -310,6 +341,7 @@ The API returns appropriate HTTP status codes:
 - `400`: Bad Request
 - `401`: Unauthorized (invalid/missing API key)
 - `404`: Not Found
+- `409`: Conflict (the node name is taken, or its data folder holds a keystore for another wallet)
 - `500`: Internal Server Error
 
 ## Security
@@ -326,6 +358,9 @@ npm install
 
 # Run in development mode
 npm run dev
+
+# Run the tests (no Docker needed)
+npm test
 
 # Build for production
 npm run build
