@@ -6,8 +6,12 @@ import * as thetajs from '@thetalabs/theta-js';
 const { transactions } = thetajs;
 const { StakeRewardDistributionTransaction } = transactions;
 
-const MINIMUM_TFUEL_BALANCE = 0.3; // Minimum TFuel required (0.3 TFuel)
+const MINIMUM_TFUEL_WEI = 300000000000000000n; // The transaction fee, 0.3 TFuel
 const RPC_TIMEOUT_MS = 15000;
+// The node only answers a broadcast once the transaction is in a finalized block.
+// Stay below the 60 seconds that the sTFuel backend waits for this service.
+const BROADCAST_TIMEOUT_MS = 50000;
+const STAKE_REWARD_DISTRIBUTION_TX_TYPE = 11;
 
 interface RPCResponse {
   jsonrpc: string;
@@ -26,6 +30,23 @@ interface AccountResult {
     tfuelwei?: string;
   };
   [key: string]: any;
+}
+
+export interface BroadcastResult {
+  hash: string;
+  [key: string]: any;
+}
+
+export function createStakeRewardDistributionTx(
+  holder: string,
+  beneficiary: string,
+  splitBasisPoint: number,
+  sequence: number
+): thetajs.transactions.StakeRewardDistributionTransaction {
+  const tx = new StakeRewardDistributionTransaction({ holder, beneficiary, splitBasisPoint, sequence });
+  // theta-js (up to 0.0.87) returns the type of DepositStakeV2 here, which nodes can't decode
+  tx.getType = () => STAKE_REWARD_DISTRIBUTION_TX_TYPE;
+  return tx;
 }
 
 async function getAccount(address: string): Promise<AccountResult> {
@@ -56,7 +77,7 @@ export async function executeStakeRewardDistribution(
   nodeName: string,
   rewardWallet: string,
   splitFee: number
-): Promise<string> {
+): Promise<BroadcastResult> {
   // Validate splitFee
   if (splitFee < 0 || splitFee > 1000) {
     throw new Error('splitFee must be between 0 and 1000');
@@ -90,50 +111,42 @@ export async function executeStakeRewardDistribution(
     throw new Error(`Failed to load account ${nodeAddress} from ${config.thetaRpcUrl}: ${error.message}`);
   }
 
-  // 1 TFuel = 10^18 wei
-  const balance = Number(BigInt(account.coins?.tfuelwei || '0')) / 1e18;
-  if (balance < MINIMUM_TFUEL_BALANCE) {
+  const balance = BigInt(account.coins?.tfuelwei || '0');
+  if (balance < MINIMUM_TFUEL_WEI) {
     throw new Error(
-      `Insufficient TFuel balance. Required: ${MINIMUM_TFUEL_BALANCE} TFuel, Current: ${balance.toFixed(6)} TFuel`
+      `Insufficient TFuel balance. Required: 0.3 TFuel, Current: ${(Number(balance) / 1e18).toFixed(6)} TFuel`
     );
   }
 
   const sequence = Number(account.sequence || 0) + 1;
 
-  // Create transaction
-  const tx = new StakeRewardDistributionTransaction({
-    holder: nodeAddress,
-    beneficiary: rewardWallet,
-    splitBasisPoint: splitFee,
-    sequence,
-  });
+  const tx = createStakeRewardDistributionTx(nodeAddress, rewardWallet, splitFee, sequence);
 
-  // Sign transaction
-  const chainID = config.thetaChainId.toString();
-  const signature = transactions.sign(chainID, tx, privateKey);
+  // Native transactions are signed for the chain's name ('mainnet' or 'testnet'), not its number
+  const signature = transactions.sign(config.network, tx, privateKey);
+  const rawTx = transactions.serialize(tx, signature);
 
-  // Serialize
-  const rawBytes = transactions.serialize(tx, signature);
-  const rawBytesHex = rawBytes.startsWith('0x') ? rawBytes : '0x' + rawBytes;
-
-  // Broadcast (correct RPC)
-  const response = await fetch(config.thetaRpcUrl, {
-    method: 'POST',
-    signal: AbortSignal.timeout(RPC_TIMEOUT_MS),
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'theta.BroadcastRawTransaction',
-      params: [rawBytesHex]   // <-- correct
-    })
-  });
-
-  const result = await response.json() as RPCResponse;
-  if (result.error) {
-    throw new Error(result.error.message || 'RPC error');
+  let response;
+  try {
+    response = await axios.post<RPCResponse>(
+      config.thetaRpcUrl,
+      {
+        jsonrpc: '2.0',
+        method: 'theta.BroadcastRawTransaction',
+        params: [{ tx_bytes: rawTx }],
+        id: 1,
+      },
+      { timeout: BROADCAST_TIMEOUT_MS }
+    );
+  } catch (error: any) {
+    throw new Error(
+      `No confirmation for the transaction of ${nodeAddress}: ${error.message}. ` +
+        'It may still go through, so check the address in the Theta explorer before trying again.'
+    );
   }
-  
-  return result.result;
-}
 
+  if (response.data.error) {
+    throw new Error(response.data.error.message || 'RPC error');
+  }
+  return response.data.result as BroadcastResult;
+}
