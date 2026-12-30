@@ -150,9 +150,9 @@ export async function startContainer(nodeName: string, port: number): Promise<st
       ],
       HostConfig: {
         PortBindings: {
-          '15888/tcp': [{ HostPort: port15888.toString() }],
-          '17888/tcp': [{ HostPort: port17888.toString() }],
-          '17935/tcp': [{ HostPort: port17935.toString() }],
+          '15888/tcp': [{ HostIp: config.nodeHost, HostPort: port15888.toString() }],
+          '17888/tcp': [{ HostIp: config.nodeHost, HostPort: port17888.toString() }],
+          '17935/tcp': [{ HostIp: config.nodeHost, HostPort: port17935.toString() }],
         },
         Binds: [
           `${nodeDataDir}:${configPath}`,
