@@ -51,8 +51,10 @@ Create a `.env` file with the following variables:
 - `PASSWORD` (required): Password for the edge nodes (used for all nodes)
 - `NETWORK` (optional): Network type - `mainnet` or `testnet` (default: `mainnet`)
 - `PORT` (optional): Server port (default: 3000)
+- `HOST` (optional): Address this service listens on (default: `127.0.0.1`, only reachable from the same server). Put nginx with HTTPS in front to reach it from elsewhere, or set `0.0.0.0` to open the port directly
 - `DATA_DIR` (optional): Base directory for node data (default: `/mnt/edgenodes`)
 - `BASE_PORT` (optional): Starting port for nodes (default: 17888)
+- `NODE_HOST` (optional): Address the nodes' ports are published on (default: `127.0.0.1`). Only affects newly created containers
 - `DOCKER_IMAGE` (optional): Docker image (overrides network-based defaults)
   - Mainnet default: `thetalabsorg/edgelauncher_mainnet:v1.0.0`
   - Testnet default: `pizajolo/edgecore-testnet:latest`
@@ -106,7 +108,7 @@ server {
 
     # Proxy all requests to the Node Manager service
     location / {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection 'upgrade';
@@ -326,8 +328,8 @@ Everything that identifies the nodes is in `DATA_DIR` (keystores, chain data and
    `DATA_DIR` may differ on the new server. The paths in `nodes.json` are relative.
 5. Start this service on the new server, check that `GET /nodes` lists every node, and start them:
    ```bash
-   for node in $(curl -s -H "x-api-key: $API_KEY" localhost:3000/nodes | jq -r '.nodes[].name'); do
-     curl -s -X POST -H "x-api-key: $API_KEY" "localhost:3000/nodes/$node/start"
+   for node in $(curl -s -H "x-api-key: $API_KEY" 127.0.0.1:3000/nodes | jq -r '.nodes[].name'); do
+     curl -s -X POST -H "x-api-key: $API_KEY" "127.0.0.1:3000/nodes/$node/start"
    done
    ```
 6. In the sTFuel admin page, change the server's address to the new one.

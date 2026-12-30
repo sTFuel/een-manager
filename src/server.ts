@@ -33,8 +33,8 @@ app.use((req: Request, res: Response) => {
 
 // Start server
 const PORT = config.port;
-app.listen(PORT, () => {
-  console.log(`Elite Edge Node Manager running on port ${PORT}`);
+app.listen(PORT, config.host, () => {
+  console.log(`Elite Edge Node Manager running on ${config.host}:${PORT}`);
   console.log(`Data directory: ${config.dataDir}`);
   console.log(`Docker image: ${config.dockerImage}`);
 });

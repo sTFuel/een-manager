@@ -97,6 +97,18 @@ test('requires the API key', async () => {
   assert.equal((await call('GET', '/nodes')).status, 200);
 });
 
+test('the ports of a node are only published locally', async () => {
+  assert.equal((await call('POST', '/nodes/new', { name: 'local' })).status, 201);
+  const { PortBindings } = containers.get('edge-local').config.HostConfig;
+  assert.deepEqual(Object.values(PortBindings).map(([binding]) => binding.HostIp), Array(3).fill('127.0.0.1'));
+});
+
+test('the manager only listens locally', async t => {
+  const external = Object.values(os.networkInterfaces()).flat().find(i => i.family === 'IPv4' && !i.internal);
+  if (!external) return t.skip('no external interface');
+  await assert.rejects(fetch(`http://${external.address}:${new URL(base).port}/health`));
+});
+
 test('stopping a node leaves nodes with a longer name alone', async () => {
   assert.equal((await call('POST', '/nodes/new', { name: 'node-10' })).status, 201);
   assert.equal((await call('POST', '/nodes/new', { name: 'node-1' })).status, 201);

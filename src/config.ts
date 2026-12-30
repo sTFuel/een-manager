@@ -7,9 +7,11 @@ export type Network = 'mainnet' | 'testnet';
 
 export interface Config {
   apiKey: string;
+  host: string;
   port: number;
   dataDir: string;
   basePort: number;
+  nodeHost: string;
   dockerImage: string;
   password: string;
   network: Network;
@@ -89,9 +91,12 @@ const network = getNetwork();
 
 export const config: Config = {
   apiKey: getEnv('API_KEY'),
+  // Local only by default: the API hands out keystores and signs transactions
+  host: getEnv('HOST', '127.0.0.1'),
   port: getEnvNumber('PORT', 3000),
   dataDir: getEnv('DATA_DIR', '/mnt/edgenodes'),
   basePort: getEnvNumber('BASE_PORT', 17888),
+  nodeHost: getEnv('NODE_HOST', '127.0.0.1'),
   password: getEnv('PASSWORD'),
   network,
   dockerImage: getDockerImage(network),

@@ -1,4 +1,5 @@
 import axios, { AxiosInstance } from 'axios';
+import { config } from '../config';
 
 interface RPCRequest {
   jsonrpc: string;
@@ -21,7 +22,7 @@ interface RPCResponse {
 export class NodeService {
   private createRPCClient(port: number): AxiosInstance {
     return axios.create({
-      baseURL: `http://localhost:${port}`,
+      baseURL: `http://${config.nodeHost === '0.0.0.0' ? '127.0.0.1' : config.nodeHost}:${port}`,
       timeout: 10000,
       headers: {
         'Content-Type': 'application/json',
