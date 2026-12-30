@@ -16,7 +16,6 @@ export interface Config {
   password: string;
   network: Network;
   thetaRpcUrl: string;
-  thetaChainId: number;
 }
 
 function getEnv(key: string, defaultValue?: string): string {
@@ -73,20 +72,6 @@ function getThetaRpcUrl(network: Network): string {
     : 'https://theta-bridge-rpc.thetatoken.org/rpc';
 }
 
-function getThetaChainId(network: Network): number {
-  // If THETA_CHAIN_ID is explicitly set, use it
-  const customChainId = process.env.THETA_CHAIN_ID;
-  if (customChainId) {
-    const chainId = parseInt(customChainId, 10);
-    if (!isNaN(chainId)) {
-      return chainId;
-    }
-  }
-  
-  // Otherwise, use default based on network
-  return network === 'testnet' ? 365 : 361;
-}
-
 const network = getNetwork();
 
 export const config: Config = {
@@ -101,7 +86,6 @@ export const config: Config = {
   network,
   dockerImage: getDockerImage(network),
   thetaRpcUrl: getThetaRpcUrl(network),
-  thetaChainId: getThetaChainId(network),
 };
 
 export function getNodeDataDir(nodeName: string): string {

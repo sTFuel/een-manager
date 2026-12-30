@@ -59,7 +59,6 @@ Create a `.env` file with the following variables:
   - Mainnet default: `thetalabsorg/edgelauncher_mainnet:v1.0.0`
   - Testnet default: `pizajolo/edgecore-testnet:latest`
 - `THETA_RPC_URL` (optional): Theta RPC used to set reward splits. It must support the native `theta.*` methods, so the `eth-rpc-api` endpoints do not work (default: the Theta bridge RPC of the network)
-- `THETA_CHAIN_ID` (optional): Chain ID (default: 361 on mainnet, 365 on testnet)
 - Keystore path in metadata reflects the active network:
   - Mainnet: `edgecore/key/encrypted`
   - Testnet: `key/encrypted`
